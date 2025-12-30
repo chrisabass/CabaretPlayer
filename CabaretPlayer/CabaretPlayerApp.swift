@@ -74,6 +74,19 @@ struct CabaretPlayerApp: App {
                 }
             }
 
+            // View menu commands
+            CommandMenu("View") {
+                Button("Show Karaoke View") {
+                    NotificationCenter.default.post(name: .showKaraokeView, object: nil)
+                }
+                .keyboardShortcut("k", modifiers: .command)
+
+                Button("Edit Lyrics...") {
+                    NotificationCenter.default.post(name: .showLyricsEditor, object: nil)
+                }
+                .keyboardShortcut("l", modifiers: .command)
+            }
+
             // Playback commands
             CommandMenu("Playback") {
                 Button("Play/Pause") {
@@ -137,4 +150,8 @@ extension Notification.Name {
     static let deleteSelected = Notification.Name("deleteSelected")
     static let clearPlaylist = Notification.Name("clearPlaylist")
     static let migrateSongsToLibrary = Notification.Name("migrateSongsToLibrary")
+
+    // View/Karaoke
+    static let showKaraokeView = Notification.Name("showKaraokeView")
+    static let showLyricsEditor = Notification.Name("showLyricsEditor")
 }

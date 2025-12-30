@@ -10,14 +10,24 @@ struct PlaylistDocument: FileDocument {
     var coverImageBookmark: Data?
 
     @MainActor
-    init(playlistManager: PlaylistManager) {
+    init(playlistManager: PlaylistManager, lyricsManager: LyricsManager? = nil) {
         self.songs = playlistManager.songs.map { song in
-            PlaylistManager.SavedSong(
+            // Get lyrics for this song if available
+            let songLyrics: KaraokeLyrics?
+            if let lm = lyricsManager, lm.hasLyrics(for: song.id) {
+                songLyrics = lm.getLyrics(for: song.id)
+            } else {
+                songLyrics = nil
+            }
+
+            return PlaylistManager.SavedSong(
                 urlPath: song.url?.path,
                 title: song.title,
                 isPauseTrack: song.isPauseTrack,
                 securityBookmark: song.securityScopedBookmark,
-                duration: song.duration
+                duration: song.duration,
+                waveformSamples: song.waveformSamples,
+                lyrics: songLyrics
             )
         }
         self.currentIndex = playlistManager.currentIndex

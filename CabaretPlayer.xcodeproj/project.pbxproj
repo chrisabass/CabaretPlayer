@@ -16,6 +16,10 @@
 		E81000002D0E000000000020 /* ReorderableList.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81000002D0E000000000021 /* ReorderableList.swift */; };
 		E81000002D0E000000000030 /* PlaylistDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81000002D0E000000000031 /* PlaylistDocument.swift */; };
 		E81000002D0E000000000040 /* WaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81000002D0E000000000042 /* WaveformView.swift */; };
+		E81000002D0E000000000050 /* KaraokeLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81000002D0E000000000051 /* KaraokeLyrics.swift */; };
+		E81000002D0E000000000052 /* LyricsEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81000002D0E000000000053 /* LyricsEditorView.swift */; };
+		E81000002D0E000000000054 /* KaraokeDisplayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81000002D0E000000000055 /* KaraokeDisplayView.swift */; };
+		E81000002D0E000000000056 /* LyricsSearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E81000002D0E000000000057 /* LyricsSearchService.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -31,6 +35,10 @@
 		E81000002D0E000000000031 /* PlaylistDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistDocument.swift; sourceTree = "<group>"; };
 		E81000002D0E000000000041 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E81000002D0E000000000042 /* WaveformView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformView.swift; sourceTree = "<group>"; };
+		E81000002D0E000000000051 /* KaraokeLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokeLyrics.swift; sourceTree = "<group>"; };
+		E81000002D0E000000000053 /* LyricsEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsEditorView.swift; sourceTree = "<group>"; };
+		E81000002D0E000000000055 /* KaraokeDisplayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokeDisplayView.swift; sourceTree = "<group>"; };
+		E81000002D0E000000000057 /* LyricsSearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsSearchService.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -63,6 +71,10 @@
 				E81000002D0E000000000021 /* ReorderableList.swift */,
 				E81000002D0E000000000031 /* PlaylistDocument.swift */,
 				E81000002D0E000000000042 /* WaveformView.swift */,
+				E81000002D0E000000000051 /* KaraokeLyrics.swift */,
+				E81000002D0E000000000053 /* LyricsEditorView.swift */,
+				E81000002D0E000000000055 /* KaraokeDisplayView.swift */,
+				E81000002D0E000000000057 /* LyricsSearchService.swift */,
 				E81000002D0E000000000015 /* Assets.xcassets */,
 				E81000002D0E000000000017 /* CabaretPlayer.entitlements */,
 				E81000002D0E000000000041 /* Info.plist */,
@@ -155,6 +167,10 @@
 				E81000002D0E000000000020 /* ReorderableList.swift in Sources */,
 				E81000002D0E000000000030 /* PlaylistDocument.swift in Sources */,
 				E81000002D0E000000000040 /* WaveformView.swift in Sources */,
+				E81000002D0E000000000050 /* KaraokeLyrics.swift in Sources */,
+				E81000002D0E000000000052 /* LyricsEditorView.swift in Sources */,
+				E81000002D0E000000000054 /* KaraokeDisplayView.swift in Sources */,
+				E81000002D0E000000000056 /* LyricsSearchService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

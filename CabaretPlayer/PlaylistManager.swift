@@ -1079,29 +1079,41 @@ class PlaylistManager: ObservableObject {
         let securityBookmark: Data?  // Store security-scoped bookmark for sandbox access
         let duration: TimeInterval?  // Store duration (especially for pause tracks)
         let waveformSamples: [Float]?  // Cached waveform data
+        let lyrics: KaraokeLyrics?  // Lyrics saved with each song
 
-        init(urlPath: String?, title: String, isPauseTrack: Bool, securityBookmark: Data? = nil, duration: TimeInterval? = nil, waveformSamples: [Float]? = nil) {
+        init(urlPath: String?, title: String, isPauseTrack: Bool, securityBookmark: Data? = nil, duration: TimeInterval? = nil, waveformSamples: [Float]? = nil, lyrics: KaraokeLyrics? = nil) {
             self.urlPath = urlPath
             self.title = title
             self.isPauseTrack = isPauseTrack
             self.securityBookmark = securityBookmark
             self.duration = duration
             self.waveformSamples = waveformSamples
+            self.lyrics = lyrics
         }
     }
 
-    func savePlaylist(to url: URL) throws {
+    func savePlaylist(to url: URL, lyricsManager: LyricsManager? = nil) throws {
         logger.info("Saving playlist with \(self.songs.count) songs")
 
         let savedSongs = songs.map { song in
-            logger.info("  Saving: \(song.title), hasBookmark: \(song.securityScopedBookmark != nil), duration: \(song.duration ?? 0), hasWaveform: \(song.waveformSamples != nil)")
+            // Get lyrics for this song if available
+            let songLyrics: KaraokeLyrics?
+            if let lm = lyricsManager, lm.hasLyrics(for: song.id) {
+                songLyrics = lm.getLyrics(for: song.id)
+                logger.info("  Saving: \(song.title), hasBookmark: \(song.securityScopedBookmark != nil), duration: \(song.duration ?? 0), hasWaveform: \(song.waveformSamples != nil), lyricsLines: \(songLyrics?.lines.count ?? 0)")
+            } else {
+                songLyrics = nil
+                logger.info("  Saving: \(song.title), hasBookmark: \(song.securityScopedBookmark != nil), duration: \(song.duration ?? 0), hasWaveform: \(song.waveformSamples != nil), lyricsLines: 0")
+            }
+
             return SavedSong(
                 urlPath: song.url?.path,
                 title: song.title,
                 isPauseTrack: song.isPauseTrack,
                 securityBookmark: song.securityScopedBookmark,
                 duration: song.duration,
-                waveformSamples: song.waveformSamples
+                waveformSamples: song.waveformSamples,
+                lyrics: songLyrics
             )
         }
 
@@ -1120,13 +1132,13 @@ class PlaylistManager: ObservableObject {
     }
 
     /// Save to the current playlist file (if one exists)
-    func save() throws {
+    func save(lyricsManager: LyricsManager? = nil) throws {
         guard let url = currentPlaylistURL else {
             throw NSError(domain: "PlaylistManager", code: 1, userInfo: [NSLocalizedDescriptionKey: "No playlist file to save to"])
         }
         _ = url.startAccessingSecurityScopedResource()
         defer { url.stopAccessingSecurityScopedResource() }
-        try savePlaylist(to: url)
+        try savePlaylist(to: url, lyricsManager: lyricsManager)
     }
 
     var canSave: Bool {
@@ -1135,7 +1147,7 @@ class PlaylistManager: ObservableObject {
 
     private var playlistFileBookmark: Data?  // Bookmark for the playlist file itself
 
-    func loadPlaylist(from url: URL) throws {
+    func loadPlaylist(from url: URL, lyricsManager: LyricsManager? = nil) throws {
         logger.info("Loading playlist from \(url.path)")
 
         // Store bookmark to playlist file for future saves
@@ -1156,52 +1168,77 @@ class PlaylistManager: ObservableObject {
 
         logger.info("Found \(playlist.songs.count) songs in playlist file")
 
-        songs = playlist.songs.compactMap { saved in
+        // Track songs and their lyrics together to handle compactMap correctly
+        var loadedSongs: [Song] = []
+        var lyricsToRestore: [(song: Song, lyrics: KaraokeLyrics)] = []
+
+        for saved in playlist.songs {
             if saved.isPauseTrack {
                 logger.info("  Loading pause track: \(saved.title), duration: \(saved.duration ?? 60)")
-                return Song(pauseTitle: saved.title, pauseDuration: saved.duration ?? 60)
+                loadedSongs.append(Song(pauseTitle: saved.title, pauseDuration: saved.duration ?? 60))
+                continue
             }
+
+            var song: Song?
 
             // Try to restore from security-scoped bookmark first
             if let bookmarkData = saved.securityBookmark {
                 var isStale = false
                 do {
                     let resolvedURL = try URL(resolvingBookmarkData: bookmarkData, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &isStale)
-                    logger.info("  Restored from bookmark: \(saved.title), stale: \(isStale)")
+                    logger.info("  Restored from bookmark: \(saved.title), stale: \(isStale), hasLyrics: \(saved.lyrics != nil)")
 
-                    var song = Song(url: resolvedURL)
-                    song.title = saved.title
-                    song.duration = saved.duration  // Restore duration if saved
-                    song.waveformSamples = saved.waveformSamples  // Restore cached waveform
-                    // Update bookmark if stale
+                    var s = Song(url: resolvedURL)
+                    s.title = saved.title
+                    s.duration = saved.duration
+                    s.waveformSamples = saved.waveformSamples
                     if isStale {
-                        song.securityScopedBookmark = try? resolvedURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+                        s.securityScopedBookmark = try? resolvedURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
                     } else {
-                        song.securityScopedBookmark = bookmarkData
+                        s.securityScopedBookmark = bookmarkData
                     }
-                    return song
+                    song = s
                 } catch {
                     logger.error("  Failed to resolve bookmark for \(saved.title): \(error.localizedDescription)")
                 }
             }
 
             // Fallback to path (won't work in sandbox without user re-selecting)
-            if let path = saved.urlPath {
+            if song == nil, let path = saved.urlPath {
                 let fileURL = URL(fileURLWithPath: path)
                 if FileManager.default.fileExists(atPath: path) {
-                    logger.info("  Loading from path (may fail in sandbox): \(saved.title)")
-                    var song = Song(url: fileURL)
-                    song.title = saved.title
-                    song.duration = saved.duration  // Restore duration if saved
-                    song.waveformSamples = saved.waveformSamples  // Restore cached waveform
-                    return song
+                    logger.info("  Loading from path (may fail in sandbox): \(saved.title), hasLyrics: \(saved.lyrics != nil)")
+                    var s = Song(url: fileURL)
+                    s.title = saved.title
+                    s.duration = saved.duration
+                    s.waveformSamples = saved.waveformSamples
+                    song = s
                 } else {
                     logger.warning("  File not found: \(path)")
                 }
             }
 
-            logger.warning("  Could not load song: \(saved.title)")
-            return nil
+            if let loadedSong = song {
+                loadedSongs.append(loadedSong)
+
+                // Queue lyrics for restoration with the actual song reference
+                if let savedLyrics = saved.lyrics, !savedLyrics.lines.isEmpty {
+                    lyricsToRestore.append((loadedSong, savedLyrics))
+                }
+            } else {
+                logger.warning("  Could not load song: \(saved.title)")
+            }
+        }
+
+        songs = loadedSongs
+
+        // Restore lyrics with correct song IDs
+        if let lm = lyricsManager {
+            for (song, savedLyrics) in lyricsToRestore {
+                let updatedLyrics = KaraokeLyrics(songId: song.id, lines: savedLyrics.lines)
+                lm.saveLyrics(updatedLyrics)
+                logger.info("  Restored \(savedLyrics.lines.count) lyrics lines for \(song.title)")
+            }
         }
 
         currentIndex = min(playlist.currentIndex, max(0, songs.count - 1))

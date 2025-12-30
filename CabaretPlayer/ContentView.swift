@@ -9,8 +9,12 @@ private let viewLogger = Logger(subsystem: "com.cabaret.CabaretPlayer", category
 struct ContentView: View {
     @StateObject private var audioEngine = AudioEngine()
     @StateObject private var playlistManager = PlaylistManager()
+    @StateObject private var lyricsManager = LyricsManager()
     @State private var showingSavePanel = false
     @State private var showingLoadPanel = false
+    @State private var showKaraokeView = false
+    @State private var showLyricsEditor = false
+    @State private var currentLyrics: KaraokeLyrics?
 
     var body: some View {
         ZStack {
@@ -26,12 +30,48 @@ struct ContentView: View {
                     progress: playlistManager.waveformProgress
                 )
             }
+
+            // Full-screen karaoke view
+            if showKaraokeView, let song = audioEngine.currentSong {
+                KaraokeDisplayView(
+                    song: song,
+                    lyrics: currentLyrics ?? lyricsManager.getLyrics(for: song.id),
+                    currentTime: audioEngine.currentTime,
+                    duration: audioEngine.duration,
+                    isPlaying: audioEngine.isPlaying,
+                    onClose: { showKaraokeView = false },
+                    onEditLyrics: {
+                        showKaraokeView = false
+                        showLyricsEditor = true
+                    },
+                    onTogglePlayPause: togglePlayPause,
+                    onSeek: { time in audioEngine.seek(to: time) }
+                )
+                .transition(.opacity)
+            }
+        }
+        .sheet(isPresented: $showLyricsEditor) {
+            if let song = audioEngine.currentSong {
+                LyricsEditorSheet(
+                    song: song,
+                    lyricsManager: lyricsManager,
+                    currentTime: audioEngine.currentTime,
+                    onDone: { showLyricsEditor = false },
+                    onShowKaraoke: {
+                        // Small delay to allow sheet to close first
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            showKaraokeView = true
+                        }
+                    }
+                )
+            }
         }
         .frame(minWidth: 500, minHeight: 600)
         .modifier(FileHandlingModifier(
             showingLoadPanel: $showingLoadPanel,
             showingSavePanel: $showingSavePanel,
             playlistManager: playlistManager,
+            lyricsManager: lyricsManager,
             loadPlaylistFile: loadPlaylistFile
         ))
         .modifier(PlaybackNotificationModifier(
@@ -51,6 +91,11 @@ struct ContentView: View {
             showFolderPicker: showFolderPicker,
             deleteCurrentTrack: deleteCurrentTrack,
             autosave: autosave
+        ))
+        .modifier(KaraokeNotificationModifier(
+            showKaraokeView: $showKaraokeView,
+            showLyricsEditor: $showLyricsEditor,
+            audioEngine: audioEngine
         ))
         .onAppear {
             loadDefaultFolder()
@@ -179,9 +224,28 @@ struct ContentView: View {
                 // Song info
                 if let song = audioEngine.currentSong {
                     VStack(spacing: 4) {
-                        Text(song.title)
-                            .font(.headline)
-                            .lineLimit(1)
+                        HStack {
+                            Text(song.title)
+                                .font(.headline)
+                                .lineLimit(1)
+
+                            // Karaoke/Lyrics indicator button
+                            if lyricsManager.hasLyrics(for: song.id) {
+                                Button(action: { showKaraokeView = true }) {
+                                    Image(systemName: "text.quote")
+                                        .foregroundColor(.accentColor)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Show Karaoke View (⌘K)")
+                            } else {
+                                Button(action: { showLyricsEditor = true }) {
+                                    Image(systemName: "text.quote")
+                                        .foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Add Lyrics (⌘L)")
+                            }
+                        }
 
                         Text("Track \(playlistManager.currentIndex + 1) of \(playlistManager.songs.count)")
                             .font(.caption)
@@ -191,6 +255,16 @@ struct ContentView: View {
                     Text("No track selected")
                         .font(.headline)
                         .foregroundColor(.secondary)
+                }
+
+                // Compact lyrics display (if lyrics exist)
+                if let song = audioEngine.currentSong, lyricsManager.hasLyrics(for: song.id) {
+                    KaraokeCompactView(
+                        lyrics: lyricsManager.getLyrics(for: song.id),
+                        currentTime: audioEngine.currentTime,
+                        onExpand: { showKaraokeView = true }
+                    )
+                    .padding(.horizontal)
                 }
 
                 // Total playlist runtime
@@ -313,9 +387,9 @@ struct ContentView: View {
 
     private func savePlaylist() {
         if playlistManager.canSave {
-            // Save to existing file
+            // Save to existing file with lyrics
             do {
-                try playlistManager.save()
+                try playlistManager.save(lyricsManager: lyricsManager)
                 print("Playlist saved successfully")
             } catch {
                 print("Error saving playlist: \(error.localizedDescription)")
@@ -449,7 +523,7 @@ struct ContentView: View {
     private func autosave() {
         guard playlistManager.canSave else { return }
         do {
-            try playlistManager.save()
+            try playlistManager.save(lyricsManager: lyricsManager)
         } catch {
             print("Autosave failed: \(error.localizedDescription)")
         }
@@ -475,7 +549,7 @@ struct ContentView: View {
     private func loadPlaylistFile(_ url: URL) {
         _ = url.startAccessingSecurityScopedResource()
         do {
-            try playlistManager.loadPlaylist(from: url)
+            try playlistManager.loadPlaylist(from: url, lyricsManager: lyricsManager)
             if let song = playlistManager.currentSong {
                 audioEngine.load(song, normalizedVolume: playlistManager.normalizedVolume(for: song))
                 // Preload adjacent tracks for instant switching
@@ -609,6 +683,7 @@ struct FileHandlingModifier: ViewModifier {
     @Binding var showingLoadPanel: Bool
     @Binding var showingSavePanel: Bool
     let playlistManager: PlaylistManager
+    let lyricsManager: LyricsManager
     let loadPlaylistFile: (URL) -> Void
 
     func body(content: Content) -> some View {
@@ -629,7 +704,7 @@ struct FileHandlingModifier: ViewModifier {
             }
             .fileExporter(
                 isPresented: $showingSavePanel,
-                document: PlaylistDocument(playlistManager: playlistManager),
+                document: PlaylistDocument(playlistManager: playlistManager, lyricsManager: lyricsManager),
                 contentType: .cabaretPlaylist,
                 defaultFilename: "Setlist"
             ) { result in
@@ -853,6 +928,112 @@ struct LoadingModalView: View {
         .transition(.opacity)
         .animation(.easeInOut(duration: 0.2), value: isPreloadingWaveforms)
         .animation(.easeInOut(duration: 0.2), value: isAnalyzingAudio)
+    }
+}
+
+// MARK: - Karaoke Notification Modifier
+
+struct KaraokeNotificationModifier: ViewModifier {
+    @Binding var showKaraokeView: Bool
+    @Binding var showLyricsEditor: Bool
+    let audioEngine: AudioEngine
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .showKaraokeView)) { _ in
+                if audioEngine.currentSong != nil {
+                    showKaraokeView = true
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .showLyricsEditor)) { _ in
+                if audioEngine.currentSong != nil {
+                    showLyricsEditor = true
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .seekToTime)) { notification in
+                if let time = notification.userInfo?["time"] as? TimeInterval {
+                    audioEngine.seek(to: time)
+                }
+            }
+    }
+}
+
+// MARK: - Lyrics Editor Sheet
+
+struct LyricsEditorSheet: View {
+    let song: Song
+    @ObservedObject var lyricsManager: LyricsManager
+    let currentTime: TimeInterval
+    let onDone: () -> Void
+    var onShowKaraoke: (() -> Void)?
+
+    @State private var lyrics: KaraokeLyrics
+
+    init(song: Song, lyricsManager: LyricsManager, currentTime: TimeInterval, onDone: @escaping () -> Void, onShowKaraoke: (() -> Void)? = nil) {
+        self.song = song
+        self.lyricsManager = lyricsManager
+        self.currentTime = currentTime
+        self.onDone = onDone
+        self.onShowKaraoke = onShowKaraoke
+        self._lyrics = State(initialValue: lyricsManager.getLyrics(for: song.id))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Top bar with Karaoke button
+            HStack {
+                Button(action: {
+                    // Save first, then switch to karaoke view
+                    lyricsManager.saveLyrics(lyrics)
+                    onDone()
+                    onShowKaraoke?()
+                }) {
+                    Label("Karaoke View", systemImage: "play.rectangle")
+                }
+                .buttonStyle(.bordered)
+                .disabled(lyrics.lines.isEmpty)
+                .help("Save and switch to Karaoke View (⌘K)")
+
+                Spacer()
+            }
+            .padding(.horizontal)
+            .padding(.top, 8)
+
+            LyricsEditorView(
+                song: song,
+                lyrics: $lyrics,
+                currentTime: currentTime,
+                onTimestampTap: {
+                    // The timestamp is already captured from currentTime
+                }
+            )
+
+            Divider()
+
+            HStack {
+                Button("Cancel") {
+                    onDone()
+                }
+                .keyboardShortcut(.escape)
+
+                Spacer()
+
+                Text("\(lyrics.lines.count) lines")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+
+                Spacer()
+
+                Button("Save") {
+                    lyricsManager.saveLyrics(lyrics)
+                    onDone()
+                }
+                .keyboardShortcut(.return)
+                .buttonStyle(.borderedProminent)
+            }
+            .padding()
+        }
+        .frame(width: 650, height: 550)
     }
 }
 
