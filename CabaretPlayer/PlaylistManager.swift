@@ -1079,15 +1079,17 @@ class PlaylistManager: ObservableObject {
         let securityBookmark: Data?  // Store security-scoped bookmark for sandbox access
         let duration: TimeInterval?  // Store duration (especially for pause tracks)
         let waveformSamples: [Float]?  // Cached waveform data
+        let peakLevel: Float?  // Cached peak audio level for normalization
         let lyrics: KaraokeLyrics?  // Lyrics saved with each song
 
-        init(urlPath: String?, title: String, isPauseTrack: Bool, securityBookmark: Data? = nil, duration: TimeInterval? = nil, waveformSamples: [Float]? = nil, lyrics: KaraokeLyrics? = nil) {
+        init(urlPath: String?, title: String, isPauseTrack: Bool, securityBookmark: Data? = nil, duration: TimeInterval? = nil, waveformSamples: [Float]? = nil, peakLevel: Float? = nil, lyrics: KaraokeLyrics? = nil) {
             self.urlPath = urlPath
             self.title = title
             self.isPauseTrack = isPauseTrack
             self.securityBookmark = securityBookmark
             self.duration = duration
             self.waveformSamples = waveformSamples
+            self.peakLevel = peakLevel
             self.lyrics = lyrics
         }
     }
@@ -1113,6 +1115,7 @@ class PlaylistManager: ObservableObject {
                 securityBookmark: song.securityScopedBookmark,
                 duration: song.duration,
                 waveformSamples: song.waveformSamples,
+                peakLevel: song.peakLevel,
                 lyrics: songLyrics
             )
         }
@@ -1192,6 +1195,7 @@ class PlaylistManager: ObservableObject {
                     s.title = saved.title
                     s.duration = saved.duration
                     s.waveformSamples = saved.waveformSamples
+                    s.peakLevel = saved.peakLevel
                     if isStale {
                         s.securityScopedBookmark = try? resolvedURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
                     } else {
@@ -1212,6 +1216,7 @@ class PlaylistManager: ObservableObject {
                     s.title = saved.title
                     s.duration = saved.duration
                     s.waveformSamples = saved.waveformSamples
+                    s.peakLevel = saved.peakLevel
                     song = s
                 } else {
                     logger.warning("  File not found: \(path)")

@@ -27,6 +27,7 @@ struct PlaylistDocument: FileDocument {
                 securityBookmark: song.securityScopedBookmark,
                 duration: song.duration,
                 waveformSamples: song.waveformSamples,
+                peakLevel: song.peakLevel,
                 lyrics: songLyrics
             )
         }
