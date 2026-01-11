@@ -116,12 +116,12 @@ struct CabaretPlayerApp: App {
                 Button("Beginning of Song") {
                     NotificationCenter.default.post(name: .seekToBeginning, object: nil)
                 }
-                .keyboardShortcut(.leftArrow, modifiers: [])
+                .keyboardShortcut(.leftArrow, modifiers: .option)
 
                 Button("End of Song") {
                     NotificationCenter.default.post(name: .seekToEnd, object: nil)
                 }
-                .keyboardShortcut(.rightArrow, modifiers: [])
+                .keyboardShortcut(.rightArrow, modifiers: .option)
             }
         }
     }

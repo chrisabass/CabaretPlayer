@@ -323,7 +323,7 @@ class PlaylistManager: ObservableObject {
 
     /// Load the last playlist/folder from persistence
     /// Returns true if something was loaded
-    func loadLastSource() -> Bool {
+    func loadLastSource(lyricsManager: LyricsManager? = nil) -> Bool {
         guard let sourceTypeString = UserDefaults.standard.string(forKey: PersistenceKeys.lastSourceType),
               let sourceType = SourceType(rawValue: sourceTypeString) else {
             logger.info("No last source type found")
@@ -341,7 +341,7 @@ class PlaylistManager: ObservableObject {
             do {
                 let resolvedURL = try URL(resolvingBookmarkData: bookmarkData, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &isStale)
                 _ = resolvedURL.startAccessingSecurityScopedResource()
-                try loadPlaylist(from: resolvedURL)
+                try loadPlaylist(from: resolvedURL, lyricsManager: lyricsManager)
                 logger.info("Restored last playlist: \(resolvedURL.lastPathComponent), stale: \(isStale)")
 
                 // Update bookmark if stale
@@ -1229,6 +1229,9 @@ class PlaylistManager: ObservableObject {
                 // Queue lyrics for restoration with the actual song reference
                 if let savedLyrics = saved.lyrics, !savedLyrics.lines.isEmpty {
                     lyricsToRestore.append((loadedSong, savedLyrics))
+                    logger.info("🎤 Queued \(savedLyrics.lines.count) lyrics for restoration: \(loadedSong.title)")
+                } else {
+                    logger.info("🎤 No lyrics found in saved data for: \(saved.title)")
                 }
             } else {
                 logger.warning("  Could not load song: \(saved.title)")
@@ -1239,11 +1242,14 @@ class PlaylistManager: ObservableObject {
 
         // Restore lyrics with correct song IDs
         if let lm = lyricsManager {
+            logger.info("🎤 Restoring lyrics for \(lyricsToRestore.count) songs")
             for (song, savedLyrics) in lyricsToRestore {
                 let updatedLyrics = KaraokeLyrics(songId: song.id, lines: savedLyrics.lines)
                 lm.saveLyrics(updatedLyrics)
-                logger.info("  Restored \(savedLyrics.lines.count) lyrics lines for \(song.title)")
+                logger.info("🎤 Restored \(savedLyrics.lines.count) lyrics lines for \(song.title) (songId: \(song.id))")
             }
+        } else {
+            logger.warning("🎤 No lyricsManager provided - lyrics will NOT be restored!")
         }
 
         currentIndex = min(playlist.currentIndex, max(0, songs.count - 1))

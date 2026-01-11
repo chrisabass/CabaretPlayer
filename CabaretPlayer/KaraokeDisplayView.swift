@@ -1,4 +1,25 @@
 import SwiftUI
+import AppKit
+
+// MARK: - Color Extension for Hue Extraction
+
+extension Color {
+    /// Extract the hue component from this color (0.0 to 1.0)
+    var hueComponent: Double {
+        let nsColor = NSColor(self)
+        var hue: CGFloat = 0
+        var saturation: CGFloat = 0
+        var brightness: CGFloat = 0
+        var alpha: CGFloat = 0
+
+        // Convert to HSB color space
+        if let hsbColor = nsColor.usingColorSpace(.deviceRGB) {
+            hsbColor.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        }
+
+        return Double(hue)
+    }
+}
 
 /// Full-screen karaoke display view with synchronized lyrics
 struct KaraokeDisplayView: View {
@@ -8,7 +29,7 @@ struct KaraokeDisplayView: View {
     let duration: TimeInterval
     let isPlaying: Bool
     let onClose: () -> Void
-    let onEditLyrics: () -> Void
+    let onEditLyrics: (UUID?) -> Void  // Optional line ID to scroll to in editor
     let onTogglePlayPause: () -> Void
     let onSeek: (TimeInterval) -> Void
 
@@ -17,13 +38,8 @@ struct KaraokeDisplayView: View {
 
     var body: some View {
         ZStack {
-            // Background
-            LinearGradient(
-                colors: [Color.black, Color(white: 0.1)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
+            // Animated background
+            AnimatedKaraokeBackground(style: .auroraWithOrbs, intensity: 0.8)
 
             VStack(spacing: 0) {
                 // Lyrics display area
@@ -59,6 +75,27 @@ struct KaraokeDisplayView: View {
         .onAppear {
             scheduleHideControls()
         }
+        .focusable()
+        .onKeyPress(.upArrow) {
+            if !isPlaying {
+                goToPreviousLine()
+                return .handled
+            }
+            return .ignored
+        }
+        .onKeyPress(.downArrow) {
+            if !isPlaying {
+                goToNextLine()
+                return .handled
+            }
+            return .ignored
+        }
+        .onKeyPress("e") {
+            // Edit current lyric line - open editor scrolled to current line
+            let currentLineId = currentLineIndex.flatMap { lyrics.lines[$0].id }
+            onEditLyrics(currentLineId)
+            return .handled
+        }
     }
 
     // MARK: - Lyrics Display
@@ -75,12 +112,12 @@ struct KaraokeDisplayView: View {
                     .font(.title)
                     .foregroundColor(.gray)
                 Button("Add Lyrics") {
-                    onEditLyrics()
+                    onEditLyrics(nil)
                 }
                 .buttonStyle(.bordered)
             }
         } else {
-            // Scrolling lyrics view
+            // Scrolling lyrics view with fade edges
             GeometryReader { geometry in
                 ScrollViewReader { scrollProxy in
                     ScrollView(.vertical, showsIndicators: false) {
@@ -109,6 +146,30 @@ struct KaraokeDisplayView: View {
                         }
                         .frame(minWidth: geometry.size.width)
                     }
+                    // Fade effect at top and bottom edges
+                    .mask(
+                        VStack(spacing: 0) {
+                            // Top fade: transparent → opaque
+                            LinearGradient(
+                                colors: [.clear, .black],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: geometry.size.height * 0.15)
+
+                            // Middle: fully visible
+                            Rectangle()
+                                .fill(Color.black)
+
+                            // Bottom fade: opaque → transparent
+                            LinearGradient(
+                                colors: [.black, .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: geometry.size.height * 0.15)
+                        }
+                    )
                     .onChange(of: currentLineIndex) { _, newIndex in
                         if let index = newIndex, index < lyrics.lines.count {
                             withAnimation(.easeInOut(duration: 0.3)) {
@@ -196,14 +257,17 @@ struct KaraokeDisplayView: View {
 
             Spacer()
 
-            // Edit lyrics button
-            Button(action: onEditLyrics) {
+            // Edit lyrics button - scrolls to current line
+            Button(action: {
+                let currentLineId = currentLineIndex.flatMap { lyrics.lines[$0].id }
+                onEditLyrics(currentLineId)
+            }) {
                 Image(systemName: "pencil.circle")
                     .font(.system(size: 28))
                     .foregroundColor(.white.opacity(0.7))
             }
             .buttonStyle(.plain)
-            .help("Edit Lyrics")
+            .help("Edit Lyrics (E)")
 
             // Close button
             Button(action: onClose) {
@@ -278,6 +342,26 @@ struct KaraokeDisplayView: View {
             }
         }
     }
+
+    /// Navigate to previous lyric line (when paused)
+    private func goToPreviousLine() {
+        guard !isPlaying, !lyrics.lines.isEmpty else { return }
+        let currentIndex = currentLineIndex ?? 0
+        let newIndex = max(0, currentIndex - 1)
+        if newIndex != currentIndex {
+            onSeek(lyrics.lines[newIndex].startTime)
+        }
+    }
+
+    /// Navigate to next lyric line (when paused)
+    private func goToNextLine() {
+        guard !isPlaying, !lyrics.lines.isEmpty else { return }
+        let currentIndex = currentLineIndex ?? 0
+        let newIndex = min(lyrics.lines.count - 1, currentIndex + 1)
+        if newIndex != currentIndex {
+            onSeek(lyrics.lines[newIndex].startTime)
+        }
+    }
 }
 
 /// Generate a consistent color for a part name using hash-based hue
@@ -295,6 +379,12 @@ struct LyricLineDisplay: View {
     let isUpcoming: Bool
     var showPart: Bool = true  // Only show part when it changes
 
+    /// The color for this line's character/part (nil if no part assigned)
+    private var partColor: Color? {
+        guard let part = line.part else { return nil }
+        return colorForPart(part)
+    }
+
     var body: some View {
         VStack(spacing: 6) {
             // Part label - only shown when part changes from previous line
@@ -306,12 +396,13 @@ struct LyricLineDisplay: View {
                     .shadow(color: colorForPart(part).opacity(0.5), radius: isCurrentLine ? 8 : 0)
             }
 
-            // Lyric text
+            // Lyric text - tinted with character color if assigned
             Text(line.text)
                 .font(.system(size: fontSize, weight: fontWeight))
                 .foregroundColor(textColor)
                 .multilineTextAlignment(.center)
                 .opacity(textOpacity)
+                .shadow(color: partColor?.opacity(isCurrentLine ? 0.6 : 0.3) ?? .clear, radius: isCurrentLine ? 12 : 6)
                 .scaleEffect(isCurrentLine ? 1.1 : 1.0)
                 .animation(.easeInOut(duration: 0.2), value: isCurrentLine)
         }
@@ -330,13 +421,13 @@ struct LyricLineDisplay: View {
 
     private var partOpacity: Double {
         if isCurrentLine {
-            return 1.0
+            return 1.0  // Current line part fully opaque
         } else if isUpcoming {
-            return 0.8
+            return 0.5  // Upcoming at 50%
         } else if isPastLine {
-            return 0.5
+            return 0.3  // Past lines more faded
         } else {
-            return 0.4
+            return 0.25
         }
     }
 
@@ -355,24 +446,39 @@ struct LyricLineDisplay: View {
     }
 
     private var textColor: Color {
+        // If line has a part/character, tint the text with that color
+        if let color = partColor {
+            if isCurrentLine {
+                // Current line: bright tinted white (high brightness, low saturation tint)
+                return Color(hue: color.hueComponent, saturation: 0.15, brightness: 1.0)
+            } else if isPastLine {
+                // Past lines: muted tint
+                return Color(hue: color.hueComponent, saturation: 0.25, brightness: 0.6)
+            } else {
+                // Upcoming lines: medium tint
+                return Color(hue: color.hueComponent, saturation: 0.2, brightness: 0.75)
+            }
+        }
+
+        // No part assigned - use plain white with varying brightness
         if isCurrentLine {
             return .white
         } else if isPastLine {
-            return .gray
+            return .white.opacity(0.35)
         } else {
-            return .white.opacity(0.6)
+            return .white.opacity(0.5)
         }
     }
 
     private var textOpacity: Double {
         if isCurrentLine {
-            return 1.0
+            return 1.0  // Current line fully opaque
         } else if isUpcoming {
-            return 0.8
+            return 0.5  // Upcoming lines at 50%
         } else if isPastLine {
-            return 0.4
+            return 0.3  // Past lines more faded
         } else {
-            return 0.3
+            return 0.25
         }
     }
 }

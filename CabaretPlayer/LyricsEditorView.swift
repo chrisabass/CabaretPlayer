@@ -1,5 +1,20 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
+
+// MARK: - Custom UTTypes for lyrics files
+
+extension UTType {
+    /// WebVTT subtitle/lyrics format
+    static var vtt: UTType {
+        UTType(filenameExtension: "vtt", conformingTo: .text) ?? .plainText
+    }
+
+    /// LRC lyrics format
+    static var lrc: UTType {
+        UTType(filenameExtension: "lrc", conformingTo: .text) ?? .plainText
+    }
+}
 
 /// Editor view for adding and editing lyrics with timecodes
 struct LyricsEditorView: View {
@@ -7,6 +22,7 @@ struct LyricsEditorView: View {
     @Binding var lyrics: KaraokeLyrics
     let currentTime: TimeInterval
     let onTimestampTap: () -> Void  // Callback to get current playback time
+    var scrollToLineId: UUID? = nil  // Optional line ID to scroll to on appear
 
     @State private var newLineText = ""
     @State private var newLinePart = ""
@@ -14,6 +30,7 @@ struct LyricsEditorView: View {
     @State private var showingPartPicker = false
     @State private var showingSearchSheet = false
     @State private var showingImportSheet = false
+    @State private var showingClearConfirmation = false
     @StateObject private var searchService = LyricsSearchService()
 
     var body: some View {
@@ -47,6 +64,15 @@ struct LyricsEditorView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .help("Import lyrics from text")
+
+                // Clear all lyrics button
+                Button(action: { showingClearConfirmation = true }) {
+                    Label("Clear All", systemImage: "trash")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(lyrics.lines.isEmpty)
+                .help("Remove all lyrics")
             }
             .padding()
             .background(Color(NSColor.windowBackgroundColor))
@@ -133,19 +159,31 @@ struct LyricsEditorView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(lyrics.lines) { line in
-                        LyricLineRow(
-                            line: line,
-                            isCurrentLine: isCurrentLine(line),
-                            onEdit: { editingLine = line },
-                            onDelete: { deleteLine(line) },
-                            onSeek: { seekTo(line.startTime) }
-                        )
+                ScrollViewReader { scrollProxy in
+                    List {
+                        ForEach(lyrics.lines) { line in
+                            LyricLineRow(
+                                line: line,
+                                isCurrentLine: isCurrentLine(line),
+                                onEdit: { editingLine = line },
+                                onDelete: { deleteLine(line) },
+                                onSeek: { seekTo(line.startTime) }
+                            )
+                            .id(line.id)
+                        }
+                        .onMove(perform: moveLine)
                     }
-                    .onMove(perform: moveLine)
+                    .listStyle(.inset)
+                    .onAppear {
+                        if let lineId = scrollToLineId {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                withAnimation {
+                                    scrollProxy.scrollTo(lineId, anchor: .center)
+                                }
+                            }
+                        }
+                    }
                 }
-                .listStyle(.inset)
             }
         }
         .sheet(item: $editingLine) { line in
@@ -182,6 +220,18 @@ struct LyricsEditorView: View {
                 }
             )
         }
+        .alert("Clear All Lyrics?", isPresented: $showingClearConfirmation) {
+            Button("Cancel", role: .cancel) { }
+            Button("Clear All", role: .destructive) {
+                clearAllLyrics()
+            }
+        } message: {
+            Text("This will remove all \(lyrics.lines.count) lyric lines for \"\(song.title)\". This action cannot be undone.")
+        }
+    }
+
+    private func clearAllLyrics() {
+        lyrics.lines.removeAll()
     }
 
     private func addNewLine() {
@@ -494,11 +544,33 @@ struct LyricsImportSheet: View {
     @State private var pastedText = ""
     @State private var parsedLines: [LyricLine] = []
     @State private var isPreviewing = false
+    @State private var showingFilePicker = false
+    @State private var importedFileName: String?
 
-    /// Check if pasted text contains LRC timestamps
-    private var hasLRCTimestamps: Bool {
-        // Look for patterns like [0:00], [00:00], [0:00.00], [00:00.00], [00:00:00]
-        pastedText.range(of: #"\[\d{1,2}:\d{2}"#, options: .regularExpression) != nil
+    /// Check if pasted text contains timestamps (LRC or VTT format)
+    private var hasTimestamps: Bool {
+        // LRC format: [0:00], [00:00], [0:00.00], [00:00.00]
+        let hasLRC = pastedText.range(of: #"\[\d{1,2}:\d{2}"#, options: .regularExpression) != nil
+        // VTT format: 00:00:00.000 --> (HH:MM:SS.mmm) or 00:00.000 --> (MM:SS.mmm)
+        let hasVTT = pastedText.contains("-->") && (
+            pastedText.range(of: #"\d{1,2}:\d{2}:\d{2}\.\d{3}\s*-->"#, options: .regularExpression) != nil ||
+            pastedText.range(of: #"\d{1,2}:\d{2}\.\d{3}\s*-->"#, options: .regularExpression) != nil
+        )
+        return hasLRC || hasVTT
+    }
+
+    /// Detected format description
+    private var detectedFormat: String {
+        let hasVTTTimestamps = pastedText.contains("-->") && (
+            pastedText.range(of: #"\d{1,2}:\d{2}:\d{2}\.\d{3}\s*-->"#, options: .regularExpression) != nil ||
+            pastedText.range(of: #"\d{1,2}:\d{2}\.\d{3}\s*-->"#, options: .regularExpression) != nil
+        )
+        if pastedText.hasPrefix("WEBVTT") || hasVTTTimestamps {
+            return "VTT"
+        } else if pastedText.range(of: #"\[\d{1,2}:\d{2}"#, options: .regularExpression) != nil {
+            return "LRC"
+        }
+        return "Plain text"
     }
 
     var body: some View {
@@ -529,15 +601,28 @@ struct LyricsImportSheet: View {
                         Button("Paste from Clipboard") {
                             if let clipboardString = NSPasteboard.general.string(forType: .string) {
                                 pastedText = clipboardString
+                                importedFileName = nil
                             }
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button("Import from File...") {
+                            showingFilePicker = true
                         }
                         .buttonStyle(.bordered)
 
                         Spacer()
 
-                        Text("\(pastedText.components(separatedBy: .newlines).filter { !$0.isEmpty }.count) lines")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                        if let fileName = importedFileName {
+                            Text(fileName)
+                                .font(.caption)
+                                .foregroundColor(.accentColor)
+                                .lineLimit(1)
+                        } else {
+                            Text("\(pastedText.components(separatedBy: .newlines).filter { !$0.isEmpty }.count) lines")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     }
                 }
 
@@ -552,6 +637,9 @@ struct LyricsImportSheet: View {
                     Text("• LRC format [mm:ss.xx] with timestamps")
                         .font(.caption)
                         .foregroundColor(.secondary)
+                    Text("• VTT/WebVTT format (00:00:00.000 --> 00:00:05.000)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                     Text("• Character names like \"EMCEE:\" or \"[SALLY]\"")
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -561,8 +649,8 @@ struct LyricsImportSheet: View {
                         Divider()
                             .padding(.vertical, 4)
 
-                        if hasLRCTimestamps {
-                            Label("LRC timestamps detected - will be imported!", systemImage: "checkmark.circle.fill")
+                        if hasTimestamps {
+                            Label("\(detectedFormat) timestamps detected - will be imported!", systemImage: "checkmark.circle.fill")
                                 .font(.caption)
                                 .foregroundColor(.green)
                         } else {
@@ -657,15 +745,51 @@ struct LyricsImportSheet: View {
         }
         .padding()
         .frame(width: 500, height: 500)
+        .fileImporter(
+            isPresented: $showingFilePicker,
+            allowedContentTypes: [.vtt, .lrc, .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    importFromFile(url)
+                }
+            case .failure(let error):
+                print("File import error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func importFromFile(_ url: URL) {
+        // Start accessing security-scoped resource
+        let didStartAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didStartAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        do {
+            // Read file contents with automatic encoding detection
+            let contents = try String(contentsOf: url, encoding: .utf8)
+            pastedText = contents
+            importedFileName = url.lastPathComponent
+        } catch {
+            // Try other encodings if UTF-8 fails
+            do {
+                let contents = try String(contentsOf: url, encoding: .utf16)
+                pastedText = contents
+                importedFileName = url.lastPathComponent
+            } catch {
+                print("Failed to read file: \(error.localizedDescription)")
+            }
+        }
     }
 
     private func parseText() {
-        // Check if it's LRC format
-        if pastedText.contains("[") && pastedText.range(of: #"\[\d+:\d+"#, options: .regularExpression) != nil {
-            parsedLines = LyricsParser.parseLRC(pastedText)
-        } else {
-            parsedLines = LyricsParser.parseText(pastedText)
-        }
+        // Auto-detect format (VTT, LRC, or plain text) and parse accordingly
+        parsedLines = LyricsParser.autoDetectAndParse(pastedText)
     }
 
     private func formatTime(_ time: TimeInterval) -> String {

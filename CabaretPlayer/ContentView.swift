@@ -14,7 +14,9 @@ struct ContentView: View {
     @State private var showingLoadPanel = false
     @State private var showKaraokeView = false
     @State private var showLyricsEditor = false
+    @State private var showLyricsEditorFromKaraoke = false  // Editor opened from karaoke view
     @State private var currentLyrics: KaraokeLyrics?
+    @State private var editorScrollToLineId: UUID? = nil  // Line to scroll to when opening editor
 
     var body: some View {
         ZStack {
@@ -40,14 +42,35 @@ struct ContentView: View {
                     duration: audioEngine.duration,
                     isPlaying: audioEngine.isPlaying,
                     onClose: { showKaraokeView = false },
-                    onEditLyrics: {
-                        showKaraokeView = false
-                        showLyricsEditor = true
+                    onEditLyrics: { lineId in
+                        editorScrollToLineId = lineId
+                        showLyricsEditorFromKaraoke = true
                     },
                     onTogglePlayPause: togglePlayPause,
                     onSeek: { time in audioEngine.seek(to: time) }
                 )
                 .transition(.opacity)
+                .sheet(isPresented: $showLyricsEditorFromKaraoke) {
+                    LyricsEditorSheet(
+                        song: song,
+                        lyricsManager: lyricsManager,
+                        currentTime: audioEngine.currentTime,
+                        onDone: {
+                            showLyricsEditorFromKaraoke = false
+                            editorScrollToLineId = nil
+                            // Refresh lyrics in karaoke view
+                            currentLyrics = lyricsManager.getLyrics(for: song.id)
+                        },
+                        onSave: { autosave() },
+                        onShowKaraoke: {
+                            // Already in karaoke view, just close editor
+                            showLyricsEditorFromKaraoke = false
+                            editorScrollToLineId = nil
+                            currentLyrics = lyricsManager.getLyrics(for: song.id)
+                        },
+                        scrollToLineId: editorScrollToLineId
+                    )
+                }
             }
         }
         .sheet(isPresented: $showLyricsEditor) {
@@ -56,13 +79,18 @@ struct ContentView: View {
                     song: song,
                     lyricsManager: lyricsManager,
                     currentTime: audioEngine.currentTime,
-                    onDone: { showLyricsEditor = false },
+                    onDone: {
+                        showLyricsEditor = false
+                        editorScrollToLineId = nil  // Clear scroll target
+                    },
+                    onSave: { autosave() },
                     onShowKaraoke: {
                         // Small delay to allow sheet to close first
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                             showKaraokeView = true
                         }
-                    }
+                    },
+                    scrollToLineId: editorScrollToLineId
                 )
             }
         }
@@ -321,8 +349,8 @@ struct ContentView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(audioEngine.currentSong == nil)
-                    .keyboardShortcut(.leftArrow, modifiers: [])
-                    .help("Beginning of Song (←)")
+                    .keyboardShortcut(.leftArrow, modifiers: .option)
+                    .help("Beginning of Song (⌥←)")
 
                     // Stop
                     Button(action: stopPlayback) {
@@ -351,8 +379,8 @@ struct ContentView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(audioEngine.currentSong == nil)
-                    .keyboardShortcut(.rightArrow, modifiers: [])
-                    .help("End of Song (→)")
+                    .keyboardShortcut(.rightArrow, modifiers: .option)
+                    .help("End of Song (⌥→)")
 
                     // Next Track
                     Button(action: nextTrack) {
@@ -373,7 +401,7 @@ struct ContentView: View {
 
     private func loadDefaultFolder() {
         // Try to restore the last loaded playlist or folder
-        if playlistManager.loadLastSource() {
+        if playlistManager.loadLastSource(lyricsManager: lyricsManager) {
             viewLogger.info("🎵 Restored last loaded source")
             if let song = playlistManager.currentSong {
                 audioEngine.load(song, normalizedVolume: playlistManager.normalizedVolume(for: song))
@@ -521,11 +549,16 @@ struct ContentView: View {
     }
 
     private func autosave() {
-        guard playlistManager.canSave else { return }
+        guard playlistManager.canSave else {
+            print("🎤 Autosave skipped: No playlist file to save to (canSave=false)")
+            return
+        }
         do {
+            print("🎤 Autosave: Saving playlist with lyrics...")
             try playlistManager.save(lyricsManager: lyricsManager)
+            print("🎤 Autosave: Success!")
         } catch {
-            print("Autosave failed: \(error.localizedDescription)")
+            print("🎤 Autosave failed: \(error.localizedDescription)")
         }
     }
 
@@ -965,16 +998,20 @@ struct LyricsEditorSheet: View {
     @ObservedObject var lyricsManager: LyricsManager
     let currentTime: TimeInterval
     let onDone: () -> Void
+    var onSave: (() -> Void)?
     var onShowKaraoke: (() -> Void)?
+    var scrollToLineId: UUID? = nil  // Optional line ID to scroll to
 
     @State private var lyrics: KaraokeLyrics
 
-    init(song: Song, lyricsManager: LyricsManager, currentTime: TimeInterval, onDone: @escaping () -> Void, onShowKaraoke: (() -> Void)? = nil) {
+    init(song: Song, lyricsManager: LyricsManager, currentTime: TimeInterval, onDone: @escaping () -> Void, onSave: (() -> Void)? = nil, onShowKaraoke: (() -> Void)? = nil, scrollToLineId: UUID? = nil) {
         self.song = song
         self.lyricsManager = lyricsManager
         self.currentTime = currentTime
         self.onDone = onDone
+        self.onSave = onSave
         self.onShowKaraoke = onShowKaraoke
+        self.scrollToLineId = scrollToLineId
         self._lyrics = State(initialValue: lyricsManager.getLyrics(for: song.id))
     }
 
@@ -985,6 +1022,7 @@ struct LyricsEditorSheet: View {
                 Button(action: {
                     // Save first, then switch to karaoke view
                     lyricsManager.saveLyrics(lyrics)
+                    onSave?()  // Trigger playlist autosave
                     onDone()
                     onShowKaraoke?()
                 }) {
@@ -1005,7 +1043,8 @@ struct LyricsEditorSheet: View {
                 currentTime: currentTime,
                 onTimestampTap: {
                     // The timestamp is already captured from currentTime
-                }
+                },
+                scrollToLineId: scrollToLineId
             )
 
             Divider()
@@ -1025,7 +1064,10 @@ struct LyricsEditorSheet: View {
                 Spacer()
 
                 Button("Save") {
+                    print("🎤 LyricsEditorSheet: Saving \(lyrics.lines.count) lines for song \(song.id)")
                     lyricsManager.saveLyrics(lyrics)
+                    print("🎤 LyricsEditorSheet: Triggering playlist autosave...")
+                    onSave?()  // Trigger playlist autosave
                     onDone()
                 }
                 .keyboardShortcut(.return)

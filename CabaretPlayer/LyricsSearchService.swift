@@ -315,4 +315,160 @@ struct LyricsParser {
 
         return result.sorted { $0.startTime < $1.startTime }
     }
+
+    /// Parse WebVTT format lyrics (with timestamps)
+    /// VTT format: "00:00:00.000 --> 00:00:05.000" or "00:00.000 --> 00:05.000"
+    /// Supports optional cue identifiers (including UUIDs) and styling tags
+    static func parseVTT(_ text: String) -> [LyricLine] {
+        // Normalize line endings (handle \r\n, \r, and \n)
+        let normalizedText = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalizedText.components(separatedBy: "\n")
+        var result: [LyricLine] = []
+
+        var i = 0
+        while i < lines.count {
+            let line = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // Skip WEBVTT header, empty lines, and NOTE comments
+            if line.isEmpty || line.hasPrefix("WEBVTT") || line.hasPrefix("NOTE") {
+                i += 1
+                continue
+            }
+
+            // Check for timestamp line (contains -->)
+            if line.contains("-->") {
+                // Parse timestamps from the line
+                let startTime = parseVTTTimestampFromLine(line, isStart: true)
+                let endTime = parseVTTTimestampFromLine(line, isStart: false)
+
+                // Collect all text lines until next blank line or next cue
+                var lyricLines: [String] = []
+                i += 1
+                while i < lines.count {
+                    let textLine = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
+                    // Stop at empty line or another timestamp line
+                    if textLine.isEmpty || textLine.contains("-->") {
+                        break
+                    }
+                    lyricLines.append(textLine)
+                    i += 1
+                }
+
+                // Join multi-line lyrics and strip VTT tags
+                let fullText = lyricLines.joined(separator: " ")
+                let cleanText = stripVTTTags(fullText)
+
+                if !cleanText.isEmpty {
+                    let (part, text) = extractPart(from: cleanText)
+                    result.append(LyricLine(
+                        startTime: startTime,
+                        endTime: endTime > startTime ? endTime : nil,
+                        text: text,
+                        part: part
+                    ))
+                }
+            } else {
+                // This line is likely a cue identifier - skip it
+                i += 1
+            }
+        }
+
+        return result.sorted { $0.startTime < $1.startTime }
+    }
+
+    /// Parse VTT timestamp from a line containing "start --> end"
+    private static func parseVTTTimestampFromLine(_ line: String, isStart: Bool) -> TimeInterval {
+        let parts = line.components(separatedBy: "-->")
+        guard parts.count == 2 else { return 0 }
+
+        let timestampStr = isStart ? parts[0] : parts[1]
+        return parseVTTTimestamp(timestampStr)
+    }
+
+    /// Parse a VTT timestamp string to TimeInterval
+    /// Formats: "HH:MM:SS.mmm" or "MM:SS.mmm"
+    private static func parseVTTTimestamp(_ timestamp: String) -> TimeInterval {
+        let cleaned = timestamp.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Split by colon first to get time parts
+        let colonParts = cleaned.components(separatedBy: ":")
+        guard colonParts.count >= 2 else { return 0 }
+
+        if colonParts.count == 3 {
+            // HH:MM:SS.mmm format
+            let hours = Double(colonParts[0]) ?? 0
+
+            let minutes = Double(colonParts[1]) ?? 0
+
+            // Split seconds by . to get milliseconds
+            let secParts = colonParts[2].components(separatedBy: ".")
+            let seconds = Double(secParts[0]) ?? 0
+            let milliseconds = secParts.count > 1 ? (Double(secParts[1]) ?? 0) : 0
+
+            return hours * 3600 + minutes * 60 + seconds + milliseconds / 1000
+        } else {
+            // MM:SS.mmm format
+            let minutes = Double(colonParts[0]) ?? 0
+
+            let secParts = colonParts[1].components(separatedBy: ".")
+            let seconds = Double(secParts[0]) ?? 0
+            let milliseconds = secParts.count > 1 ? (Double(secParts[1]) ?? 0) : 0
+
+            return minutes * 60 + seconds + milliseconds / 1000
+        }
+    }
+
+    /// Strip VTT styling tags like <v Speaker>, <c>, <b>, <i>, etc.
+    private static func stripVTTTags(_ text: String) -> String {
+        var result = text
+
+        // Remove voice tags: <v Speaker Name>text</v> -> text
+        // Also handle <v.class Speaker>
+        result = result.replacingOccurrences(
+            of: #"<v[^>]*>"#,
+            with: "",
+            options: .regularExpression
+        )
+
+        // Remove closing tags
+        result = result.replacingOccurrences(
+            of: #"</[^>]+>"#,
+            with: "",
+            options: .regularExpression
+        )
+
+        // Remove other common VTT tags: <c>, <b>, <i>, <u>, <ruby>, <rt>, <lang>
+        result = result.replacingOccurrences(
+            of: #"<[^>]+>"#,
+            with: "",
+            options: .regularExpression
+        )
+
+        return result.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Auto-detect format and parse accordingly
+    /// Supports: VTT, LRC, and plain text with optional parts
+    static func autoDetectAndParse(_ text: String) -> [LyricLine] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Check for VTT format (starts with WEBVTT or has VTT timestamp pattern with -->)
+        let hasVTTArrow = trimmed.contains("-->")
+        let hasVTTTimestamp = trimmed.range(of: #"\d{1,2}:\d{2}:\d{2}\.\d{3}\s*-->"#, options: .regularExpression) != nil ||
+                              trimmed.range(of: #"\d{1,2}:\d{2}\.\d{3}\s*-->"#, options: .regularExpression) != nil
+
+        if trimmed.hasPrefix("WEBVTT") || (hasVTTArrow && hasVTTTimestamp) {
+            return parseVTT(text)
+        }
+
+        // Check for LRC format (has [MM:SS] timestamps)
+        if trimmed.range(of: #"\[\d{1,2}:\d{2}"#, options: .regularExpression) != nil {
+            return parseLRC(text)
+        }
+
+        // Default to plain text parsing
+        return parseText(text)
+    }
 }
